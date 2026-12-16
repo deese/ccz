@@ -1,0 +1,10 @@
+# Build output
+/dist/
+/src/ccz
+/src/ccz.exe
+
+# Local hook test scaffolding
+/hooktest/
+
+# Claude Code local settings
+.claude/settings.local.json
