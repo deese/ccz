@@ -16,7 +16,7 @@ const usage = `Usage:
   ccz recent|r [-n N] [-p] [-dry-run] pick from the N most recent sessions (default 10)
   ccz hook                            Claude Code SessionStart/SessionEnd hook (JSON on stdin)
   ccz hook --install | --uninstall    add/remove the hook in the user settings.json
-  ccz find|f [--since 7d] [--all] [-p] [-dry-run] TERM...
+  ccz find|f [--since 7d] [--all|--mine] [-p] [-dry-run] TERM...
                                       search conversation text (all terms, any case)
                                       since <N>h, <N>d or <N>m (hours, days, months)
   ccz save|s [name]                   snapshot all running sessions (same name replaces)
@@ -28,6 +28,7 @@ const usage = `Usage:
             instead of directly. Default from CCZ_PROFILE=1; override with -p=false.
   -dry-run  print the wt/tmux command instead of running it
   --all     find: also search tool calls and tool output
+  --mine    find: only search what you typed
 `
 
 const (
@@ -141,12 +142,16 @@ func run(args []string) error {
 		fs := flag.NewFlagSet("find", flag.ExitOnError)
 		since := fs.String("since", defaultSince, "only sessions active within <N>h, <N>d or <N>m")
 		all := fs.Bool("all", false, "also search tool calls and tool output")
+		mine := fs.Bool("mine", false, "only search what you typed")
 		opts := addLaunchFlags(fs)
 		terms := parseInterspersed(fs, args)
 		if len(terms) == 0 {
 			return errNoTerms
 		}
-		return runFind(terms, *since, *all, *opts)
+		if *all && *mine {
+			return errors.New("use either --all or --mine")
+		}
+		return runFind(terms, *since, searchScope{tools: *all, mine: *mine}, *opts)
 	case "save", "s":
 		fs := flag.NewFlagSet("save", flag.ExitOnError)
 		fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }

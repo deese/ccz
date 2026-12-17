@@ -74,7 +74,7 @@ use `ccz recent` for those.
 ```text
 ccz [-p] [-dry-run]                  pick interrupted sessions and relaunch them
 ccz recent|r [-n N] [-p] [-dry-run]  pick from the N most recent sessions (default 10)
-ccz find|f [--since 7d] [--all] [-p] [-dry-run] TERM...
+ccz find|f [--since 7d] [--all|--mine] [-p] [-dry-run] TERM...
                                      search conversation text and relaunch matches
 ccz hook                             hook handler (reads the hook JSON on stdin)
 ccz hook --install | --uninstall     add/remove the hook in the user settings.json
@@ -92,8 +92,12 @@ snippet around the first term. Check the ones to relaunch as usual.
 
 - `--since` limits the search to transcripts modified in the last `<N>h`, `<N>d` or
   `<N>m` (hours, days, months). Default `7d`; `--since 12m` searches the last year.
-- Only your prompts and Claude's replies are searched. `--all` adds tool calls and
-  tool output (file contents, command output), which matches far more and is noisier.
+- Only your prompts and Claude's replies are searched. `--mine` narrows that to your
+  prompts. `--all` adds tool calls and tool output (file contents, command output),
+  which matches far more and is noisier; it cannot be combined with `--mine`.
+- Text Claude Code injects is skipped: meta records, compaction summaries, slash
+  command output, notifications, interruption markers, `<system-reminder>` blocks,
+  and synthetic or API error replies.
 - Flags may go before or after the terms; use `--` before a term starting with `-`.
 - A match in a session that was later continued (`continued-in`) relaunches the
   continuing session.
@@ -120,6 +124,7 @@ hook registry). It does not need the hook and does not close anything.
 | `-dry-run` | Print the `wt`/`tmux` command instead of running it.                    |
 | `--since`  | `find` only: time window, `<N>h`/`<N>d`/`<N>m` (default `7d`).          |
 | `--all`    | `find` only: also search tool calls and tool output.                    |
+| `--mine`   | `find` only: search only your prompts.                                  |
 
 ### Selector keys
 

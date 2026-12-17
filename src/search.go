@@ -30,6 +30,34 @@ var (
 	assistantTypeKey = []byte(`"type":"assistant"`)
 )
 
+// Markers of text Claude Code injects into user records; such text is not
+// conversation and is skipped (see searchable).
+var injectedMarkers = []string{
+	"This session is being continued from a previous conversation",
+	"<task-notification>",
+	"SYSTEM NOTIFICATION - NOT USER INPUT",
+	"<fork-boilerplate>",
+	"<command-name>",
+	"<local-command-stdout>",
+	"<local-command-caveat>",
+	"Caveat: The messages below were generated",
+}
+
+const (
+	interruptedPrefix = "[Request interrupted by user"
+	reminderOpen      = "<system-reminder>"
+	reminderClose     = "</system-reminder>"
+	syntheticModel    = "<synthetic>"
+)
+
+// searchScope selects which records and blocks a search reads.
+type searchScope struct {
+	// tools adds tool calls and tool output.
+	tools bool
+	// mine restricts the search to what the user typed.
+	mine bool
+}
+
 // searchHit is a session whose transcript contains every search term.
 type searchHit struct {
 	session session
@@ -37,7 +65,7 @@ type searchHit struct {
 }
 
 // runFind searches transcript contents and relaunches the chosen sessions.
-func runFind(terms []string, since string, includeTools bool, opts launchOptions) error {
+func runFind(terms []string, since string, scope searchScope, opts launchOptions) error {
 	cutoff, err := parseSince(since, time.Now())
 	if err != nil {
 		return err
@@ -46,7 +74,7 @@ func runFind(terms []string, since string, includeTools bool, opts launchOptions
 	if err != nil {
 		return err
 	}
-	hits, err := searchTranscripts(filepath.Join(dir, "projects"), terms, cutoff, includeTools)
+	hits, err := searchTranscripts(filepath.Join(dir, "projects"), terms, cutoff, scope)
 	if err != nil {
 		return err
 	}
@@ -97,7 +125,7 @@ func parseSince(s string, now time.Time) (time.Time, error) {
 // searchTranscripts scans top-level transcripts modified after cutoff, in parallel,
 // and returns the matching sessions newest first. Superseded sessions resolve to
 // the session that continued them.
-func searchTranscripts(projectsDir string, terms []string, cutoff time.Time, includeTools bool) ([]searchHit, error) {
+func searchTranscripts(projectsDir string, terms []string, cutoff time.Time, scope searchScope) ([]searchHit, error) {
 	paths, err := filepath.Glob(filepath.Join(projectsDir, "*", "*.jsonl"))
 	if err != nil {
 		return nil, err
@@ -119,7 +147,7 @@ func searchTranscripts(projectsDir string, terms []string, cutoff time.Time, inc
 		go func() {
 			defer wg.Done()
 			for p := range jobs {
-				snippet, ok := matchTranscript(p, lowered, includeTools)
+				snippet, ok := matchTranscript(p, lowered, scope)
 				if !ok {
 					continue
 				}
@@ -169,8 +197,12 @@ func resolveSession(path string) (session, bool) {
 }
 
 type messageRecord struct {
-	Type    string `json:"type"`
-	Message struct {
+	Type              string `json:"type"`
+	IsMeta            bool   `json:"isMeta"`
+	IsCompactSummary  bool   `json:"isCompactSummary"`
+	IsAPIErrorMessage bool   `json:"isApiErrorMessage"`
+	Message           struct {
+		Model   string          `json:"model"`
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
 }
@@ -184,7 +216,7 @@ type contentBlock struct {
 
 // matchTranscript reports whether the conversation text contains every term
 // (already lowercased), returning a snippet around the first term's first hit.
-func matchTranscript(path string, terms []string, includeTools bool) (string, bool) {
+func matchTranscript(path string, terms []string, scope searchScope) (string, bool) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", false
@@ -197,8 +229,8 @@ func matchTranscript(path string, terms []string, includeTools bool) (string, bo
 	r := bufio.NewReaderSize(f, 64*1024)
 	for remaining > 0 {
 		line, err := r.ReadBytes('\n')
-		if bytes.Contains(line, userTypeKey) || bytes.Contains(line, assistantTypeKey) {
-			for _, text := range messageTexts(line, includeTools) {
+		if bytes.Contains(line, userTypeKey) || (!scope.mine && bytes.Contains(line, assistantTypeKey)) {
+			for _, text := range messageTexts(line, scope) {
 				lower := strings.ToLower(text)
 				for i, t := range terms {
 					if found[i] {
@@ -224,13 +256,63 @@ func matchTranscript(path string, terms []string, includeTools bool) (string, bo
 }
 
 // messageTexts extracts searchable text from a user/assistant record. Tool calls
-// and tool output are included only when includeTools is set; thinking is skipped.
-func messageTexts(line []byte, includeTools bool) []string {
+// and tool output are included only with scope.tools; thinking is skipped, and
+// so is text Claude Code injects (meta records, compaction summaries, command
+// output, notifications, system reminders, synthetic and API error replies).
+func messageTexts(line []byte, scope searchScope) []string {
 	var rec messageRecord
-	if json.Unmarshal(line, &rec) != nil || (rec.Type != "user" && rec.Type != "assistant") {
+	if json.Unmarshal(line, &rec) != nil {
 		return nil
 	}
-	return contentTexts(rec.Message.Content, includeTools)
+	switch rec.Type {
+	case "user":
+		if rec.IsMeta || rec.IsCompactSummary {
+			return nil
+		}
+		var out []string
+		for _, text := range contentTexts(rec.Message.Content, scope.tools && !scope.mine) {
+			if text = searchable(text); text != "" {
+				out = append(out, text)
+			}
+		}
+		return out
+	case "assistant":
+		if scope.mine || rec.IsAPIErrorMessage || rec.Message.Model == syntheticModel {
+			return nil
+		}
+		return contentTexts(rec.Message.Content, scope.tools)
+	}
+	return nil
+}
+
+// searchable returns user text without system reminders, or "" when the text
+// is harness output rather than something the user typed.
+func searchable(text string) string {
+	for _, m := range injectedMarkers {
+		if strings.Contains(text, m) {
+			return ""
+		}
+	}
+	if strings.HasPrefix(text, interruptedPrefix) {
+		return ""
+	}
+	return strings.TrimSpace(stripReminders(text))
+}
+
+// stripReminders removes every <system-reminder>...</system-reminder> block;
+// an unclosed one runs to the end of the text.
+func stripReminders(text string) string {
+	for {
+		start := strings.Index(text, reminderOpen)
+		if start < 0 {
+			return text
+		}
+		end := strings.Index(text[start:], reminderClose)
+		if end < 0 {
+			return text[:start]
+		}
+		text = text[:start] + text[start+end+len(reminderClose):]
+	}
 }
 
 func contentTexts(raw json.RawMessage, includeTools bool) []string {

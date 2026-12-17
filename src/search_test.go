@@ -98,18 +98,71 @@ func TestSearchTranscripts(t *testing.T) {
 		`{"cwd":"/x","type":"user","message":{"role":"user","content":"check logs"}}`,
 		`{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"kafka billing error"}]}}`)
 
-	hits, err := searchTranscripts(dir, []string{"kafka", "billing"}, time.Time{}, false)
+	hits, err := searchTranscripts(dir, []string{"kafka", "billing"}, time.Time{}, searchScope{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(hits) != 1 || hits[0].session.ID != newID || !strings.Contains(hits[0].snippet, "Kafka") {
 		t.Fatalf("hits = %+v, want only the continued session %s", hits, newID)
 	}
-	hits, _ = searchTranscripts(dir, []string{"kafka", "billing"}, time.Time{}, true)
+	hits, _ = searchTranscripts(dir, []string{"kafka", "billing"}, time.Time{}, searchScope{tools: true})
 	if len(hits) != 2 {
 		t.Fatalf("with --all: %d hits, want 2", len(hits))
 	}
-	if hits, _ = searchTranscripts(dir, []string{"kafka"}, time.Now().Add(time.Hour), true); len(hits) != 0 {
+	if hits, _ = searchTranscripts(dir, []string{"kafka"}, time.Now().Add(time.Hour), searchScope{tools: true}); len(hits) != 0 {
 		t.Fatalf("cutoff in the future: %d hits", len(hits))
+	}
+}
+
+func TestMessageTextsSkipsNoise(t *testing.T) {
+	user := func(extra, content string) []byte {
+		return []byte(`{"type":"user"` + extra + `,"message":{"role":"user","content":` + content + `}}`)
+	}
+	asst := func(extra, model string) []byte {
+		return []byte(`{"type":"assistant"` + extra + `,"message":{"model":"` + model + `","content":[{"type":"text","text":"reply"}]}}`)
+	}
+	none := searchScope{}
+	cases := []struct {
+		name string
+		line []byte
+		want []string
+	}{
+		{"prompt", user("", `"fix the bug"`), []string{"fix the bug"}},
+		{"meta", user(`,"isMeta":true`, `"injected"`), nil},
+		{"compact summary", user(`,"isCompactSummary":true`, `"summary"`), nil},
+		{"command output", user("", `"<local-command-stdout>x</local-command-stdout>"`), nil},
+		{"command name", user("", `[{"type":"text","text":"<command-name>/compact</command-name>"}]`), nil},
+		{"interrupted", user("", `"[Request interrupted by user]"`), nil},
+		{"continuation", user("", `"This session is being continued from a previous conversation..."`), nil},
+		{"reminder stripped", user("", `"<system-reminder>\nnoise\n</system-reminder>\nreal question"`), []string{"real question"}},
+		{"only reminder", user("", `"<system-reminder>noise</system-reminder>"`), nil},
+		{"assistant", asst("", "claude-x"), []string{"reply"}},
+		{"api error", asst(`,"isApiErrorMessage":true`, "claude-x"), nil},
+		{"synthetic", asst("", "<synthetic>"), nil},
+	}
+	for _, c := range cases {
+		if got := messageTexts(c.line, none); !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: got %q, want %q", c.name, got, c.want)
+		}
+	}
+	if got := messageTexts(asst("", "claude-x"), searchScope{mine: true}); got != nil {
+		t.Errorf("mine: assistant text kept: %q", got)
+	}
+	toolResult := user("", `[{"type":"tool_result","content":"output"}]`)
+	if got := messageTexts(toolResult, searchScope{tools: true, mine: true}); got != nil {
+		t.Errorf("mine: tool output kept: %q", got)
+	}
+}
+
+func TestStripReminders(t *testing.T) {
+	cases := map[string]string{
+		"a<system-reminder>x</system-reminder>b<system-reminder>y</system-reminder>c": "abc",
+		"keep<system-reminder>unclosed":                                               "keep",
+		"plain":                                                                       "plain",
+	}
+	for in, want := range cases {
+		if got := stripReminders(in); got != want {
+			t.Errorf("stripReminders(%q) = %q, want %q", in, got, want)
+		}
 	}
 }
