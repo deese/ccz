@@ -32,8 +32,25 @@ go build -trimpath -ldflags="-s -w" -o ccz .
 
 ## Hook setup
 
-Add the hook to your user settings (`~/.claude/settings.json`, or
-`$CLAUDE_CONFIG_DIR/settings.json`). Merge with any hooks you already have:
+```sh
+ccz hook --install     # add the SessionStart/SessionEnd hooks
+ccz hook --uninstall   # remove them
+```
+
+Both edit your user settings (`~/.claude/settings.json`, or
+`$CLAUDE_CONFIG_DIR/settings.json`) in place:
+
+- Only the ccz entries under `hooks.SessionStart` and `hooks.SessionEnd` change; other
+  hooks and settings are kept, in their original order.
+- The hook command is the absolute path of the `ccz` binary you ran, with forward
+  slashes (Claude Code runs hooks through a POSIX shell, Git Bash on Windows).
+- `--install` first removes any existing ccz hook, so re-running it after moving the
+  binary updates the path. Running it twice is a no-op.
+- The previous file is saved as `settings.json.ccz.bak`; invalid JSON is never
+  overwritten.
+- Running sessions keep the hooks they started with; restart them to be tracked.
+
+To configure it by hand instead, merge this into the same file:
 
 ```json
 {
@@ -58,6 +75,7 @@ use `ccz recent` for those.
 ccz [-p] [-dry-run]                  pick interrupted sessions and relaunch them
 ccz recent|r [-n N] [-p] [-dry-run]  pick from the N most recent sessions (default 10)
 ccz hook                             hook handler (reads the hook JSON on stdin)
+ccz hook --install | --uninstall     add/remove the hook in the user settings.json
 ```
 
 | Flag       | Meaning                                                                 |

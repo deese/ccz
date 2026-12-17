@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -14,6 +15,7 @@ const usage = `Usage:
   ccz [-p] [-dry-run]                 pick interrupted sessions (no SessionEnd) and relaunch them
   ccz recent|r [-n N] [-p] [-dry-run] pick from the N most recent sessions (default 10)
   ccz hook                            Claude Code SessionStart/SessionEnd hook (JSON on stdin)
+  ccz hook --install | --uninstall    add/remove the hook in the user settings.json
 
   -p        Windows: run claude inside the default Windows Terminal profile's shell
             instead of directly. Default from CCZ_PROFILE=1; override with -p=false.
@@ -62,6 +64,17 @@ func run(args []string) error {
 
 	switch cmd {
 	case "hook":
+		fs := flag.NewFlagSet("hook", flag.ExitOnError)
+		install := fs.Bool("install", false, "add the ccz hooks to the user settings.json")
+		uninstall := fs.Bool("uninstall", false, "remove the ccz hooks from the user settings.json")
+		fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
+		_ = fs.Parse(args)
+		switch {
+		case *install && *uninstall:
+			return errors.New("use either --install or --uninstall")
+		case *install || *uninstall:
+			return runHookInstall(*install)
+		}
 		// A hook must never break Claude Code: report on stderr, always exit 0.
 		if err := runHook(os.Stdin); err != nil {
 			fmt.Fprintln(os.Stderr, "ccz hook:", err)

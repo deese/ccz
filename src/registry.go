@@ -84,13 +84,18 @@ func readEntry(path string) (entry, error) {
 	return e, err
 }
 
-// writeEntry writes atomically so a killed hook never leaves a truncated file.
 func writeEntry(dir, path string, e entry) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
 	data, err := json.Marshal(e)
 	if err != nil {
+		return err
+	}
+	return writeFileAtomic(dir, path, data)
+}
+
+// writeFileAtomic writes via a temp file and rename, so a killed process never
+// leaves a truncated file behind.
+func writeFileAtomic(dir, path string, data []byte) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	tmp, err := os.CreateTemp(dir, ".tmp-*")
