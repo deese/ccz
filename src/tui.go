@@ -36,9 +36,9 @@ const (
 
 var errNotTerminal = errors.New("stdin is not a terminal")
 
-// selectItems shows a checkbox list and returns the chosen action.
-// The checked state is written back into items.
-func selectItems(items []item, title string, allowDiscard bool) (action, error) {
+// selectItems shows a checkbox list and returns the chosen action; enterLabel names
+// what enter does (actionLaunch). The checked state is written back into items.
+func selectItems(items []item, title, enterLabel string, allowDiscard bool) (action, error) {
 	inFd, outFd := int(os.Stdin.Fd()), int(os.Stdout.Fd())
 	if !term.IsTerminal(inFd) {
 		return actionCancel, errNotTerminal
@@ -61,10 +61,11 @@ func selectItems(items []item, title string, allowDiscard bool) (action, error) 
 		out.Flush()
 	}()
 
-	help := "↑/↓ move  space toggle  a all  / search  enter launch  q cancel"
+	help := "↑/↓ move  space toggle  a all  / search  enter " + enterLabel
 	if allowDiscard {
-		help = "↑/↓ move  space toggle  a all  / search  enter launch  d discard  q cancel"
+		help += "  d discard"
 	}
+	help += "  q cancel"
 	const searchHelp = "type to filter  ↑/↓ move  enter/esc done"
 
 	cursor, offset := 0, 0

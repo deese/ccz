@@ -16,6 +16,10 @@ const usage = `Usage:
   ccz recent|r [-n N] [-p] [-dry-run] pick from the N most recent sessions (default 10)
   ccz hook                            Claude Code SessionStart/SessionEnd hook (JSON on stdin)
   ccz hook --install | --uninstall    add/remove the hook in the user settings.json
+  ccz save|s [name]                   snapshot all running sessions (same name replaces)
+  ccz load|l [name|index] [-p] [-dry-run]
+                                      relaunch a snapshot (default: newest)
+  ccz list|ls [--clean [--keep N]]    list snapshots; --clean deletes (TUI, or keep N newest)
 
   -p        Windows: run claude inside the default Windows Terminal profile's shell
             instead of directly. Default from CCZ_PROFILE=1; override with -p=false.
@@ -39,6 +43,21 @@ func addLaunchFlags(fs *flag.FlagSet) *launchOptions {
 	fs.BoolVar(&opts.useProfile, "p", envBool(envProfile), "run claude inside the default terminal profile's shell")
 	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	return opts
+}
+
+// parseWithPositional parses flags placed before and after one optional positional
+// argument (Go's flag package stops at the first non-flag).
+func parseWithPositional(fs *flag.FlagSet, args []string) (string, error) {
+	_ = fs.Parse(args)
+	if fs.NArg() == 0 {
+		return "", nil
+	}
+	positional := fs.Arg(0)
+	_ = fs.Parse(fs.Args()[1:])
+	if fs.NArg() > 0 {
+		return "", fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
+	}
+	return positional, nil
 }
 
 func envBool(name string) bool {
@@ -94,6 +113,32 @@ func run(args []string) error {
 			return fmt.Errorf("invalid -n value: %d", *n)
 		}
 		return runRecent(*n, *opts)
+	case "save", "s":
+		fs := flag.NewFlagSet("save", flag.ExitOnError)
+		fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
+		_ = fs.Parse(args)
+		if fs.NArg() > 1 {
+			return errors.New("save takes at most one snapshot name")
+		}
+		return runSave(fs.Arg(0))
+	case "load", "l":
+		fs := flag.NewFlagSet("load", flag.ExitOnError)
+		opts := addLaunchFlags(fs)
+		ref, err := parseWithPositional(fs, args)
+		if err != nil {
+			return err
+		}
+		return runLoad(ref, *opts)
+	case "list", "ls":
+		fs := flag.NewFlagSet("list", flag.ExitOnError)
+		clean := fs.Bool("clean", false, "delete snapshots (checkbox TUI, or --keep N)")
+		keep := fs.Int("keep", -1, "with --clean: keep the N newest snapshots, delete the rest")
+		fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
+		_ = fs.Parse(args)
+		if *keep >= 0 && !*clean {
+			return errors.New("--keep requires --clean")
+		}
+		return runList(*clean, *keep)
 	default:
 		fmt.Fprint(os.Stderr, usage)
 		return fmt.Errorf("unknown command: %s", cmd)

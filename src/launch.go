@@ -11,7 +11,10 @@ import (
 	"strings"
 )
 
-const noteMaybeRunning = "may be running"
+const (
+	noteRunning      = "running"
+	noteMaybeRunning = "may be running"
+)
 
 // runRestore lists sessions that started but never ended and relaunches the chosen ones.
 func runRestore(opts launchOptions) error {
@@ -24,6 +27,7 @@ func runRestore(opts launchOptions) error {
 		return err
 	}
 	boot := bootTime()
+	live := liveSessionSet()
 
 	var items []item
 	for _, e := range entries {
@@ -34,8 +38,19 @@ func runRestore(opts launchOptions) error {
 			continue
 		}
 		s.ID, s.Cwd = e.SessionID, e.Cwd
-		// Started before the last boot means the process is certainly dead.
-		interrupted := e.Started.Before(boot)
+		var interrupted bool
+		switch {
+		case live[e.SessionID]:
+			// Running right now: not interrupted, nothing to restore.
+			continue
+		case len(live) > 0:
+			// Live detection works and this session is not among the running ones.
+			interrupted = true
+		default:
+			// No live data (none running, or Claude Code stopped writing
+			// sessions/*.json): only a start before the last boot proves it is dead.
+			interrupted = e.Started.Before(boot)
+		}
 		it := item{session: s, checked: interrupted}
 		if !interrupted {
 			it.note = noteMaybeRunning
@@ -48,7 +63,7 @@ func runRestore(opts launchOptions) error {
 	}
 	sortByModified(items)
 
-	act, err := selectItems(items, "Interrupted sessions", true)
+	act, err := selectItems(items, "Interrupted sessions", "launch", true)
 	if err != nil {
 		return err
 	}
@@ -100,16 +115,19 @@ func runRecent(n int, opts launchOptions) error {
 		return nil
 	}
 
-	live := liveSessionIDs()
+	note, live := noteRunning, liveSessionSet()
+	if len(live) == 0 {
+		note, live = noteMaybeRunning, liveSessionIDs()
+	}
 	items := make([]item, len(sessions))
 	for i, s := range sessions {
 		items[i] = item{session: s}
 		if live[s.ID] {
-			items[i].note = noteMaybeRunning
+			items[i].note = note
 		}
 	}
 
-	act, err := selectItems(items, fmt.Sprintf("Last %d sessions", len(items)), false)
+	act, err := selectItems(items, fmt.Sprintf("Last %d sessions", len(items)), "launch", false)
 	if err != nil {
 		return err
 	}
@@ -120,7 +138,8 @@ func runRecent(n int, opts launchOptions) error {
 	return launch(selected, opts)
 }
 
-// liveSessionIDs returns registry sessions started since the last boot.
+// liveSessionIDs returns registry sessions started since the last boot. It is the
+// fallback when sessions/*.json yields no running session.
 func liveSessionIDs() map[string]bool {
 	live := map[string]bool{}
 	dir, err := registryDir()

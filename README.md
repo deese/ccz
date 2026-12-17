@@ -76,7 +76,25 @@ ccz [-p] [-dry-run]                  pick interrupted sessions and relaunch them
 ccz recent|r [-n N] [-p] [-dry-run]  pick from the N most recent sessions (default 10)
 ccz hook                             hook handler (reads the hook JSON on stdin)
 ccz hook --install | --uninstall     add/remove the hook in the user settings.json
+ccz save|s [name]                    snapshot all running sessions
+ccz load|l [name|index] [-p] [-dry-run]
+                                     relaunch a snapshot (default: newest)
+ccz list|ls [--clean [--keep N]]     list snapshots, or delete them
 ```
+
+### Snapshots
+
+`ccz save` records every Claude Code session running right now, so you can bring the
+set back later even after closing the sessions cleanly (which removes them from the
+hook registry). It does not need the hook and does not close anything.
+
+- `ccz save work` names the snapshot; saving again with the same name replaces it.
+  Names may contain letters, digits, `.`, `_` and `-`.
+- `ccz load` opens the newest snapshot in the selector; `ccz load work` or
+  `ccz load 2` (index from `ccz list`) pick another. Sessions already running are
+  shown as `running` and left unchecked.
+- `ccz list --clean` opens the selector to choose snapshots to delete;
+  `ccz list --clean --keep 3` deletes all but the 3 newest without prompting.
 
 | Flag       | Meaning                                                                 |
 |------------|-------------------------------------------------------------------------|
@@ -91,7 +109,7 @@ ccz hook --install | --uninstall     add/remove the hook in the user settings.js
 | `space`        | Toggle the current session                               |
 | `a`            | Toggle all visible sessions                              |
 | `/`            | Search title, path and ID (all space-separated terms must match) |
-| `enter`        | Launch checked sessions (in search: keep filter)         |
+| `enter`        | Launch (or, in `list --clean`, delete) checked items (in search: keep filter) |
 | `esc`          | Leave search and clear filter; clear filter; cancel      |
 | `d`            | Discard checked sessions from the registry (restore mode) |
 | `q` / `Ctrl+C` | Cancel                                                   |
@@ -103,9 +121,20 @@ Checked sessions stay checked when the filter changes; `enter` launches all of t
 - **Registry**: `SessionStart` writes `<config>/ccz/sessions/<session_id>.json`;
   `SessionEnd` deletes it. `/exit`, `Ctrl+D` and closing the terminal tab all fire
   `SessionEnd`; a reboot or a killed process does not, so the entry survives.
-- **Restore mode** lists the surviving entries. Sessions started before the last boot
-  are pre-checked; newer ones are marked `may be running` and left unchecked, because
-  relaunching a live session would run two processes on one transcript.
+- **Live detection** reads `<config>/sessions/<pid>.json`, which Claude Code keeps for
+  each running process. Files of killed processes linger until the next `claude` start
+  purges them, so each PID is verified to be alive; on Windows its creation time must
+  also match the recorded `procStart`, which rules out reused PIDs. Because that purge
+  happens on every `claude` start, these files cannot replace the hook for restoring
+  after a reboot.
+- **Restore mode** lists the surviving registry entries that are not running, all
+  pre-checked, so a crashed or killed session is restorable without a reboot. Running
+  sessions are hidden, because relaunching one would run two processes on one
+  transcript. If live detection finds no running session at all, ccz falls back to the
+  boot time: only sessions started before the last boot are pre-checked, newer ones
+  are marked `may be running`.
+- **Recent mode** marks running sessions as `running` (same fallback applies).
+- **Snapshots** store the live sessions as JSON in `<config>/ccz/snapshots/`.
 - **Recent mode** scans the top-level `*.jsonl` transcripts in `<config>/projects/`
   (subdirectories hold subagent data), newest first. Sessions superseded by another
   session (`continued-in`) are hidden.
@@ -116,14 +145,17 @@ Checked sessions stay checked when the filter changes; `enter` launches all of t
 
 ## Limitations
 
+- Live detection depends on `<config>/sessions/<pid>.json`, also internal to Claude
+  Code. If a future version stops writing it, `save` reports no running sessions and
+  restore/recent fall back to the boot-time rule.
 - The transcript format is internal to Claude Code and undocumented. Parsing is
   tolerant, but a future version may change field names and degrade titles or paths.
 - `SessionEnd` hooks get little time while Claude Code exits. If the hook is killed
   before it deletes the entry, a cleanly closed session shows up as interrupted;
   discard it with `d`.
-- Boot time comes from system uptime. On Windows with Fast Startup, "Shut down" does
-  not reset uptime ("Restart" does), so interrupted sessions appear unchecked with
-  `may be running`.
+- In the boot-time fallback, boot time comes from system uptime. On Windows with Fast
+  Startup, "Shut down" does not reset uptime ("Restart" does), so interrupted sessions
+  appear unchecked with `may be running`.
 - Sessions are relaunched with `claude --resume` only; original launch flags
   (`--model`, permission mode, `--add-dir`) are not restored.
 - Windows Terminal and tmux both treat `;` as a command separator, so `;` in tab
