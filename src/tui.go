@@ -16,6 +16,8 @@ type item struct {
 	session session
 	checked bool
 	note    string
+	// snippet, when set, is shown as a third line (find results).
+	snippet string
 }
 
 type action int
@@ -29,7 +31,6 @@ const (
 const (
 	headerLines  = 2
 	footerLines  = 2
-	linesPerItem = 2
 	fallbackCols = 100
 	fallbackRows = 30
 )
@@ -68,6 +69,14 @@ func selectItems(items []item, title, enterLabel string, allowDiscard bool) (act
 	help += "  q cancel"
 	const searchHelp = "type to filter  ↑/↓ move  enter/esc done"
 
+	linesPerItem := 2
+	for _, it := range items {
+		if it.snippet != "" {
+			linesPerItem = 3
+			break
+		}
+	}
+
 	cursor, offset := 0, 0
 	query, searching := "", false
 	buf := make([]byte, 32)
@@ -85,7 +94,7 @@ func selectItems(items []item, title, enterLabel string, allowDiscard bool) (act
 		if searching {
 			footer = searchHelp
 		}
-		render(out, items, view, title, query, searching, footer, cursor, offset, visible, cols)
+		render(out, items, view, title, query, searching, footer, cursor, offset, visible, cols, linesPerItem == 3)
 		out.Flush()
 
 		n, err := os.Stdin.Read(buf)
@@ -203,7 +212,7 @@ func clampOffset(cursor, offset, visible int) int {
 	return offset
 }
 
-func render(out *bufio.Writer, items []item, view []int, title, query string, searching bool, help string, cursor, offset, visible, cols int) {
+func render(out *bufio.Writer, items []item, view []int, title, query string, searching bool, help string, cursor, offset, visible, cols int, showSnippet bool) {
 	fmt.Fprint(out, "\x1b[H")
 	writeLine(out, "\x1b[1m", fmt.Sprintf("%s (%d selected of %d)", title, countChecked(items), len(items)), cols)
 	switch {
@@ -232,6 +241,9 @@ func render(out *bufio.Writer, items []item, view []int, title, query string, se
 		}
 		writeLine(out, style, line, cols)
 		writeLine(out, "\x1b[2m", fmt.Sprintf("     %s  %s", it.session.Cwd, it.session.ID), cols)
+		if showSnippet {
+			writeLine(out, "\x1b[36m", "     "+it.snippet, cols)
+		}
 	}
 	fmt.Fprint(out, "\x1b[J\r\n")
 	writeLine(out, "\x1b[2m", help, cols)

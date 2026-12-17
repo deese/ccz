@@ -16,6 +16,9 @@ const usage = `Usage:
   ccz recent|r [-n N] [-p] [-dry-run] pick from the N most recent sessions (default 10)
   ccz hook                            Claude Code SessionStart/SessionEnd hook (JSON on stdin)
   ccz hook --install | --uninstall    add/remove the hook in the user settings.json
+  ccz find|f [--since 7d] [--all] [-p] [-dry-run] TERM...
+                                      search conversation text (all terms, any case)
+                                      since <N>h, <N>d or <N>m (hours, days, months)
   ccz save|s [name]                   snapshot all running sessions (same name replaces)
   ccz load|l [name|index] [-p] [-dry-run]
                                       relaunch a snapshot (default: newest)
@@ -24,6 +27,7 @@ const usage = `Usage:
   -p        Windows: run claude inside the default Windows Terminal profile's shell
             instead of directly. Default from CCZ_PROFILE=1; override with -p=false.
   -dry-run  print the wt/tmux command instead of running it
+  --all     find: also search tool calls and tool output
 `
 
 const (
@@ -46,18 +50,38 @@ func addLaunchFlags(fs *flag.FlagSet) *launchOptions {
 }
 
 // parseWithPositional parses flags placed before and after one optional positional
-// argument (Go's flag package stops at the first non-flag).
+// argument.
 func parseWithPositional(fs *flag.FlagSet, args []string) (string, error) {
-	_ = fs.Parse(args)
-	if fs.NArg() == 0 {
+	positionals := parseInterspersed(fs, args)
+	switch len(positionals) {
+	case 0:
 		return "", nil
+	case 1:
+		return positionals[0], nil
 	}
-	positional := fs.Arg(0)
-	_ = fs.Parse(fs.Args()[1:])
-	if fs.NArg() > 0 {
-		return "", fmt.Errorf("unexpected arguments: %s", strings.Join(fs.Args(), " "))
+	return "", fmt.Errorf("unexpected arguments: %s", strings.Join(positionals[1:], " "))
+}
+
+// parseInterspersed parses flags mixed with positional arguments (Go's flag
+// package stops at the first non-flag). Everything after "--" is positional.
+func parseInterspersed(fs *flag.FlagSet, args []string) []string {
+	var tail []string
+	for i, a := range args {
+		if a == "--" {
+			args, tail = args[:i], args[i+1:]
+			break
+		}
 	}
-	return positional, nil
+	var positionals []string
+	for {
+		_ = fs.Parse(args)
+		if fs.NArg() == 0 {
+			break
+		}
+		positionals = append(positionals, fs.Arg(0))
+		args = fs.Args()[1:]
+	}
+	return append(positionals, tail...)
 }
 
 func envBool(name string) bool {
@@ -113,6 +137,16 @@ func run(args []string) error {
 			return fmt.Errorf("invalid -n value: %d", *n)
 		}
 		return runRecent(*n, *opts)
+	case "find", "f":
+		fs := flag.NewFlagSet("find", flag.ExitOnError)
+		since := fs.String("since", defaultSince, "only sessions active within <N>h, <N>d or <N>m")
+		all := fs.Bool("all", false, "also search tool calls and tool output")
+		opts := addLaunchFlags(fs)
+		terms := parseInterspersed(fs, args)
+		if len(terms) == 0 {
+			return errNoTerms
+		}
+		return runFind(terms, *since, *all, *opts)
 	case "save", "s":
 		fs := flag.NewFlagSet("save", flag.ExitOnError)
 		fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }

@@ -74,6 +74,8 @@ use `ccz recent` for those.
 ```text
 ccz [-p] [-dry-run]                  pick interrupted sessions and relaunch them
 ccz recent|r [-n N] [-p] [-dry-run]  pick from the N most recent sessions (default 10)
+ccz find|f [--since 7d] [--all] [-p] [-dry-run] TERM...
+                                     search conversation text and relaunch matches
 ccz hook                             hook handler (reads the hook JSON on stdin)
 ccz hook --install | --uninstall     add/remove the hook in the user settings.json
 ccz save|s [name]                    snapshot all running sessions
@@ -81,6 +83,22 @@ ccz load|l [name|index] [-p] [-dry-run]
                                      relaunch a snapshot (default: newest)
 ccz list|ls [--clean [--keep N]]     list snapshots, or delete them
 ```
+
+### Search
+
+`ccz find kafka consumer` lists the sessions whose conversation contains every term
+(case-insensitive; terms may appear in different messages), newest first, with a
+snippet around the first term. Check the ones to relaunch as usual.
+
+- `--since` limits the search to transcripts modified in the last `<N>h`, `<N>d` or
+  `<N>m` (hours, days, months). Default `7d`; `--since 12m` searches the last year.
+- Only your prompts and Claude's replies are searched. `--all` adds tool calls and
+  tool output (file contents, command output), which matches far more and is noisier.
+- Flags may go before or after the terms; use `--` before a term starting with `-`.
+- A match in a session that was later continued (`continued-in`) relaunches the
+  continuing session.
+- Snippets come from your transcripts and may show anything you pasted, secrets
+  included.
 
 ### Snapshots
 
@@ -100,6 +118,8 @@ hook registry). It does not need the hook and does not close anything.
 |------------|-------------------------------------------------------------------------|
 | `-p`       | Windows only: run `claude` inside the default Windows Terminal profile's shell. Default comes from `CCZ_PROFILE` (`1`/`true`/`yes`/`on`); override with `-p=false`. Ignored on Linux. |
 | `-dry-run` | Print the `wt`/`tmux` command instead of running it.                    |
+| `--since`  | `find` only: time window, `<N>h`/`<N>d`/`<N>m` (default `7d`).          |
+| `--all`    | `find` only: also search tool calls and tool output.                    |
 
 ### Selector keys
 
@@ -138,6 +158,9 @@ Checked sessions stay checked when the filter changes; `enter` launches all of t
 - **Recent mode** scans the top-level `*.jsonl` transcripts in `<config>/projects/`
   (subdirectories hold subagent data), newest first. Sessions superseded by another
   session (`continued-in`) are hidden.
+- **Search** reads every top-level transcript modified within `--since`, in parallel,
+  and matches the text of `user`/`assistant` records (thinking blocks are skipped).
+  There is no index, so results are always current.
 - **Titles**: the session name (`agent-name`), else the AI title, else the last prompt.
 - **Working directory**: the first `cwd` recorded in the session, i.e. the launch
   directory. `--resume` must run there even if the session later changed directory.

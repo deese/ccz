@@ -115,17 +115,11 @@ func runRecent(n int, opts launchOptions) error {
 		return nil
 	}
 
-	note, live := noteRunning, liveSessionSet()
-	if len(live) == 0 {
-		note, live = noteMaybeRunning, liveSessionIDs()
-	}
 	items := make([]item, len(sessions))
 	for i, s := range sessions {
 		items[i] = item{session: s}
-		if live[s.ID] {
-			items[i].note = note
-		}
 	}
+	markLive(items)
 
 	act, err := selectItems(items, fmt.Sprintf("Last %d sessions", len(items)), "launch", false)
 	if err != nil {
@@ -136,6 +130,20 @@ func runRecent(n int, opts launchOptions) error {
 		return nil
 	}
 	return launch(selected, opts)
+}
+
+// markLive notes items whose session is running, falling back to the registry
+// (and a weaker note) when sessions/*.json yields nothing.
+func markLive(items []item) {
+	note, live := noteRunning, liveSessionSet()
+	if len(live) == 0 {
+		note, live = noteMaybeRunning, liveSessionIDs()
+	}
+	for i := range items {
+		if live[items[i].session.ID] {
+			items[i].note = note
+		}
+	}
 }
 
 // liveSessionIDs returns registry sessions started since the last boot. It is the
