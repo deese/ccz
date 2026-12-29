@@ -14,7 +14,10 @@ selected sessions with `claude --resume <id>`, one tab per session:
   `-File <script>` in the profile command line is dot-sourced before `claude` starts;
   `cmd` uses `/k`. Other shells (WSL, Git Bash…) fall back to running `claude` directly.
 - **Linux**: tmux windows. Inside tmux they are added to the current session; otherwise
-  a `ccz` tmux session is created (or reused) and attached.
+  a `ccz` tmux session is created (or reused) and attached. `claude --resume` is typed
+  into the window's shell, so `Ctrl+Z`/`fg` work, your aliases apply, and the window
+  stays in the shell when `claude` exits. With `-no-shell` (or `CCZ_NO_SHELL=1`)
+  `claude` runs directly in the window, which closes when it exits.
 
 Single static binary, no runtime dependencies besides `claude` and `wt`/`tmux`.
 
@@ -121,6 +124,7 @@ hook registry). It does not need the hook and does not close anything.
 | Flag       | Meaning                                                                 |
 |------------|-------------------------------------------------------------------------|
 | `-p`       | Windows only: run `claude` inside the default Windows Terminal profile's shell. Default comes from `CCZ_PROFILE` (`1`/`true`/`yes`/`on`); override with `-p=false`. Ignored on Linux. |
+| `-no-shell` | Linux only: run `claude` directly as the tmux window's command instead of inside a shell. Default comes from `CCZ_NO_SHELL` (`1`/`true`/`yes`/`on`); override with `-no-shell=false`. Ignored on Windows. |
 | `-dry-run` | Print the `wt`/`tmux` command instead of running it.                    |
 | `--since`  | `find` only: time window, `<N>h`/`<N>d`/`<N>m` (default `7d`).          |
 | `--all`    | `find` only: also search tool calls and tool output.                    |

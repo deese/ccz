@@ -13,6 +13,8 @@ const tmuxSession = "ccz"
 
 // openSessions opens one tmux window per session. Inside tmux the windows are added
 // to the current session; otherwise they go to a "ccz" session, which is then attached.
+// By default claude is typed into the window's shell, so it gets job control (Ctrl+Z)
+// and the shell remains after claude exits; with noShell it is the window's command.
 func openSessions(claudePath string, sessions []session, opts launchOptions) error {
 	if _, err := exec.LookPath("tmux"); err != nil {
 		return fmt.Errorf("tmux not found in PATH: %w", err)
@@ -33,7 +35,19 @@ func openSessions(claudePath string, sessions []session, opts launchOptions) err
 		default:
 			args = append(args, "new-window", "-t", tmuxSession+":")
 		}
-		args = append(args, "-c", s.Cwd, "-n", tabTitle(s), claudePath, "--resume", s.ID)
+		args = append(args, "-c", s.Cwd, "-n", tabTitle(s))
+		if opts.noShell {
+			args = append(args, claudePath, "--resume", s.ID)
+			continue
+		}
+		// The window just created is the current one, so it receives the keys.
+		sendKeys := []string{"send-keys"}
+		if !insideTmux {
+			sendKeys = append(sendKeys, "-t", tmuxSession+":")
+		}
+		args = append(args, ";")
+		args = append(args, sendKeys...)
+		args = append(args, "claude --resume "+s.ID, "Enter")
 	}
 
 	if opts.dryRun {

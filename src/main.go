@@ -26,6 +26,9 @@ const usage = `Usage:
 
   -p        Windows: run claude inside the default Windows Terminal profile's shell
             instead of directly. Default from CCZ_PROFILE=1; override with -p=false.
+  -no-shell Linux: run claude directly as the tmux window's command instead of inside
+            a shell (no Ctrl+Z; the window closes when claude exits). Default from
+            CCZ_NO_SHELL=1; override with -no-shell=false.
   -dry-run  print the wt/tmux command instead of running it
   --all     find: also search tool calls and tool output
   --mine    find: only search what you typed
@@ -34,18 +37,21 @@ const usage = `Usage:
 const (
 	defaultRecent = 10
 	envProfile    = "CCZ_PROFILE"
+	envNoShell    = "CCZ_NO_SHELL"
 )
 
 // launchOptions controls how selected sessions are relaunched.
 type launchOptions struct {
 	dryRun     bool
 	useProfile bool
+	noShell    bool
 }
 
 func addLaunchFlags(fs *flag.FlagSet) *launchOptions {
 	opts := &launchOptions{}
 	fs.BoolVar(&opts.dryRun, "dry-run", false, "print the wt/tmux command instead of running it")
 	fs.BoolVar(&opts.useProfile, "p", envBool(envProfile), "run claude inside the default terminal profile's shell")
+	fs.BoolVar(&opts.noShell, "no-shell", envBool(envNoShell), "run claude directly in the tmux window, without a shell")
 	fs.Usage = func() { fmt.Fprint(os.Stderr, usage) }
 	return opts
 }

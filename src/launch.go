@@ -180,6 +180,11 @@ func launch(sessions []session, opts launchOptions) error {
 
 	var valid []session
 	for _, s := range sessions {
+		// The ID may be typed into a shell and snapshot files are not validated on load.
+		if !sessionIDPattern.MatchString(s.ID) {
+			fmt.Fprintf(os.Stderr, "skipping invalid session id: %q\n", s.ID)
+			continue
+		}
 		if st, err := os.Stat(s.Cwd); err != nil || !st.IsDir() {
 			fmt.Fprintf(os.Stderr, "skipping %s: directory not found: %s\n", s.ID, s.Cwd)
 			continue
